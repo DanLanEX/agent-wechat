@@ -1,5 +1,30 @@
 # @agent-wechat/cli
 
+## 4.0.0
+
+### Major Changes
+
+- [#905](https://github.com/thisnick/agent-wechat/pull/905) [`307a32a`](https://github.com/thisnick/agent-wechat/commit/307a32a6263db6391a0824b2ef00cd0661a99fbb) Thanks [@thisnick](https://github.com/thisnick)! - Remove nine HTTP routes that duplicated another route and that `wx`, the SDK and the desktop app never called. Use the route on the right instead:
+
+  | Removed                                                    | Use                                                                                           |
+  | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+  | `GET`, `POST /v1/access-tokens`                            | `GET`, `POST /v1/tokens`                                                                      |
+  | `DELETE /v1/access-tokens/{id}`                            | `DELETE /v1/tokens/{id}`                                                                      |
+  | `GET /v1/accounts/{account}/event-log`                     | `GET /v1/accounts/{account}/events`                                                           |
+  | `POST /v1/accounts/{account}/login-attempts`               | `POST /v1/accounts/{account}/auth/login`                                                      |
+  | `GET`, `DELETE /v1/accounts/{account}/login-attempts/{id}` | `GET`, `DELETE /v1/accounts/{account}/operations/{id}`                                        |
+  | `POST /v1/accounts/{account}/login-attempts/{id}/cancel`   | `DELETE /v1/accounts/{account}/operations/{id}` (the method changes; there is no `POST` form) |
+  | `GET /v1/accounts/{account}/login-attempts/{id}/qr`        | `GET /v1/accounts/{account}/operations/{id}/qr`                                               |
+
+  Request bodies and responses are unchanged. A client that used a removed route now gets `404`.
+
+### Patch Changes
+
+- [#911](https://github.com/thisnick/agent-wechat/pull/911) [`e7c74cf`](https://github.com/thisnick/agent-wechat/commit/e7c74cff9868ab7d7f742c867e22a9aac4a11bb1) Thanks [@thisnick](https://github.com/thisnick)! - Fix combine-and-forward (`49/19`) record serialization when forwarding Channels posts or other CDATA-bearing messages, and migrate outgoing/profile XML builders to `quick-xml::Writer`.
+
+  - Encode `<recorditem>` in `wechat-protocol::forward::combine_record_xml` as XML-escaped PCDATA instead of CDATA, and re-serialize preserved child fragments (`<finderFeed>`, `<finderLive>`, `<emojiitem>`, `<appbranditem>`, `<weappinfo>`, `<musicShareItem>`) and nested `<recordinfo>` subtrees without inner CDATA sections so WeChat's server no longer re-indents split CDATA joins and truncates Channels cards or subsequent messages.
+  - Migrate hand-rolled XML builders across `wechat-protocol` (`forward`, `quote_send`, `media_send`, `contact_card`), `wechat-core` (`quote_send`, `mention_send`, `sticker_send`, `payments`, `forwards`, `big_xml`), and `wechat-profile` (`recalls`) to `quick-xml::Writer`.
+
 ## 3.10.0
 
 ### Minor Changes
