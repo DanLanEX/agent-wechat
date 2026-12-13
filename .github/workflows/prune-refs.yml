@@ -8,8 +8,6 @@ name: Prune hidden refs
 # The weekly run deletes. A manual run only lists what it would delete unless `apply`
 # is ticked.
 on:
-  schedule:
-    - cron: '17 11 * * 0'
   workflow_dispatch:
     inputs:
       apply:
