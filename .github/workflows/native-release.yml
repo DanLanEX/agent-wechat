@@ -1,8 +1,5 @@
 name: Prepare native release assets
 on:
-  push:
-    branches: [main]
-    paths: [packages/cli/package.json, packages/rust-crates/package.json]
   workflow_dispatch:
     inputs:
       version:
