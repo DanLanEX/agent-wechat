@@ -26,8 +26,6 @@ on:
         description: Seed for activity counts and order; 0 uses the run number
         type: number
         default: 0
-  schedule:
-    - cron: '41 9 * * *'
 
 permissions:
   contents: read
