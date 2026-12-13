@@ -58,8 +58,7 @@ on:
       - '.github/workflows/native-portable.yml'
       - '.github/workflows/desktop.yml'
       - '.github/actions/rust-cache/**'
-  schedule:
-    - cron: '41 10 * * 0'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
