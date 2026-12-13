@@ -1,8 +1,7 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 # Serialize updates to the Changesets version PR.
 concurrency: ${{ github.workflow }}-${{ github.ref }}
