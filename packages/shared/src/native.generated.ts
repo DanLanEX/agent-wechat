@@ -2198,6 +2198,21 @@ recalledAt?: string,
  * The notice text WeChat saved in place of the message. Omitted or null when there is none.
  */
 replacementText?: string | null, };
+export type NativeMediaGroup = {
+/**
+ * The ID every message of the group shares, as WeChat sent it.
+ */
+id: string,
+/**
+ * How many photos and videos the sender put in the group, or 0 when the message does not say.
+ * Some of them may not have arrived, or may have been recalled.
+ */
+count: number,
+/**
+ * WeChat's type for the group: 1 for photos and videos sent together, or 0 when the message
+ * does not say.
+ */
+type: number, };
 export type NativeMessage = {
 /**
  * Message ID. Pass it back unchanged to routes that take a message ID.
@@ -2260,6 +2275,11 @@ chatHistory?: ChatHistory,
  * `[Message recalled]`.
  */
 recall?: NativeRecallInfo,
+/**
+ * The group of photos and videos this photo or video was sent in, which WeChat shows together
+ * as one collage. Kept when the message is recalled. Omitted for other messages.
+ */
+mediaGroup?: NativeMediaGroup,
 /**
  * `outgoing` when this account sent the message and `incoming` when someone else did. Null for
  * system notices and when it cannot be determined.
@@ -4055,6 +4075,205 @@ retcode?: string,
  */
 errorMessage?: string, };
 export type TransferRefusal = "real_name_required" | "other";
+export type RedPacketKind = "direct" | "lucky_draw" | "exclusive" | "other";
+export type RedPacketOpenOutcome = "done" | "settled" | "refused" | "unknown";
+export type RedPacketRefusal = "real_name_required" | "intercepted" | "phone_required" | "other";
+export type RedPacketQuery = {
+/**
+ * When true, fetch receipt details (`qrydetailwxhb`) instead of stopping
+ * at the cover check.
+ */
+detail?: boolean,
+/**
+ * Record offset for loading another page of claim records.
+ */
+offset?: number,
+/**
+ * Opaque server timestamp from the previous page's `beforeTimestamp`,
+ * required when `offset` is set.
+ */
+beforeTimestamp?: string,
+/**
+ * Maximum number of claim records to request (1 to 50; defaults to 11).
+ */
+limit?: number, };
+export type RedPacketClaimRecord = {
+/**
+ * Recipient display name returned by WeChat.
+ */
+recipientName: string,
+/**
+ * Recipient WeChat username when supplied by WeChat.
+ */
+recipientUsername?: string,
+/**
+ * Claimed amount in fen (1/100 yuan).
+ */
+amountCents: number,
+/**
+ * Claim timestamp text returned by WeChat.
+ */
+receivedAtText?: string,
+/**
+ * Server badge text such as luckiest draw when present.
+ */
+gameTips?: string,
+/**
+ * Optional greeting answer when present.
+ */
+answer?: string, };
+export type RedPacketDetail = {
+/**
+ * Amount received by this account in fen (1/100 yuan), or 0 if not claimed.
+ */
+amountCents: number,
+/**
+ * Number of red packets claimed so far.
+ */
+receivedCount: number,
+/**
+ * Total amount claimed so far in fen (1/100 yuan).
+ */
+receivedAmountCents: number,
+/**
+ * Total number of red packets in this envelope.
+ */
+totalCount: number,
+/**
+ * Total red packet amount in fen (1/100 yuan), or 0 when hidden.
+ */
+totalAmountCents: number,
+/**
+ * Summary heading returned by WeChat, when present.
+ */
+headTitle?: string,
+/**
+ * Deposit destination wording returned by WeChat, when present.
+ */
+changeWording?: string,
+/**
+ * Claim records on this page.
+ */
+records: Array<RedPacketClaimRecord>,
+/**
+ * Next record offset when more claim records can be loaded.
+ */
+nextOffset?: number,
+/**
+ * Opaque server timestamp to send with `nextOffset` to load more records.
+ */
+beforeTimestamp?: string, };
+export type RedPacketView = {
+/**
+ * The red packet message ID.
+ */
+messageId: string,
+/**
+ * Red packet kind (`direct`, `lucky_draw`, `exclusive`, or `other`).
+ */
+kind: RedPacketKind,
+/**
+ * Current display status derived from WeChat's reply.
+ */
+redPacketStatus: RedPacketStatus,
+/**
+ * Whether this account can currently open the red packet.
+ */
+canOpen: boolean,
+/**
+ * Whether receipt details can be viewed for this red packet.
+ */
+canViewDetails: boolean,
+/**
+ * Whether this account sent the red packet.
+ */
+isSender: boolean,
+/**
+ * Sender display name returned by WeChat, when present.
+ */
+senderName?: string,
+/**
+ * Sender WeChat username when supplied by WeChat.
+ */
+senderUsername?: string,
+/**
+ * Red packet greeting, when present.
+ */
+wishing?: string,
+/**
+ * Server status wording shown on the cover, when present.
+ */
+statusMessage?: string,
+/**
+ * Extra cover wording returned by WeChat, when present.
+ */
+extraMessage?: string,
+/**
+ * Receipt totals and claim records when details were requested or the
+ * cover was skipped (for example already opened or own direct red packet).
+ */
+detail?: RedPacketDetail, };
+export type RedPacketOpenResult = {
+/**
+ * The red packet message ID.
+ */
+messageId: string,
+/**
+ * How the open attempt ended.
+ */
+outcome: RedPacketOpenOutcome,
+/**
+ * Whether `openwxhb` was actually sent to WeChat.
+ */
+sent: boolean,
+/**
+ * Red packet kind when known.
+ */
+kind?: RedPacketKind,
+/**
+ * Red packet status from WeChat's latest answer, when known.
+ */
+redPacketStatus?: RedPacketStatus,
+/**
+ * Sender display name when present.
+ */
+senderName?: string,
+/**
+ * Sender WeChat username when present.
+ */
+senderUsername?: string,
+/**
+ * Red packet greeting when present.
+ */
+wishing?: string,
+/**
+ * Server status message when present.
+ */
+statusMessage?: string,
+/**
+ * Plain-text system notice returned by WeChat after claiming, when present.
+ */
+systemMessage?: string,
+/**
+ * Receipt totals and claim records when available.
+ */
+detail?: RedPacketDetail,
+/**
+ * Why WeChat refused, for a `refused` outcome.
+ */
+refusal?: RedPacketRefusal,
+/**
+ * Outer WeChat service code when non-zero.
+ */
+serviceCode?: number,
+/**
+ * Inner WeChat Pay `retcode` when non-zero.
+ */
+retcode?: number,
+/**
+ * WeChat's refusal message, in the account's language, when present.
+ */
+errorMessage?: string, };
 export type NativeTransferQuery = {
 /**
  * Only transfers this account sent, or only those sent to it.
@@ -4086,6 +4305,38 @@ export type NativeReadRequest = {
  * changed since.
  */
 expectedVersion: string, };
+export type TypingMode = "typing" | "recording";
+export type TypingSendRequest = {
+/**
+ * True to start or refresh the indicator; false to clear it immediately.
+ */
+active: boolean,
+/**
+ * Indicator kind: `typing` (default) or `recording`.
+ */
+mode?: TypingMode, };
+export type TypingDeliveryStatus = "sent" | "unsupported_thread" | "ticket_unavailable" | "disconnected";
+export type TypingUpdate = {
+/**
+ * Target conversation ID.
+ */
+threadId: string,
+/**
+ * Whether the request asked to show (`true`) or clear (`false`) the indicator.
+ */
+active: boolean,
+/**
+ * Indicator mode that was requested.
+ */
+mode: TypingMode,
+/**
+ * True when the typing frame was submitted to WeChat.
+ */
+delivered: boolean,
+/**
+ * Outcome status explaining delivery or why the request was skipped.
+ */
+status: TypingDeliveryStatus, };
 export type NativeForgetRequest = {
 /**
  * Must be true. It confirms that the credentials should be deleted.
@@ -4241,6 +4492,117 @@ videoQuality?: VideoSendQuality,
  * compressed standard and thumbnail copies. Only valid for image sends.
  */
 imageQuality?: ImageSendQuality, };
+export type MediaBatchSendKind = "media_batch";
+export type MediaBatchSendRequest = {
+/**
+ * Must be `media_batch`.
+ */
+kind: MediaBatchSendKind,
+/**
+ * ID of the chat to send to.
+ */
+threadId: string,
+/**
+ * Show the items together as one set, as WeChat's option to show photos merged after
+ * sending does. Needs at least 3 items. False when omitted.
+ */
+asSet?: boolean,
+/**
+ * The images and videos to send, 2 to 99, in the order they are sent.
+ */
+items: Array<MediaBatchItem>, };
+export type MediaBatchItem = {
+/**
+ * `image` or `video`.
+ */
+kind: MediaKind,
+/**
+ * ID of the uploaded source to send, as returned by the upload route.
+ */
+sourceId: string,
+/**
+ * ID of an uploaded JPEG to use as the standard-size copy of an image instead of generating
+ * one. Only valid for images.
+ */
+standardSourceId?: string,
+/**
+ * ID of an uploaded JPEG to use as the thumbnail instead of generating one.
+ */
+thumbnailSourceId?: string,
+/**
+ * Length of a video in seconds, from 1 to 3600. Optional, because the daemon measures the
+ * video itself.
+ */
+playSeconds?: number,
+/**
+ * How to send a video, `normal` by default or `original`. Only valid for videos.
+ */
+videoQuality?: VideoSendQuality,
+/**
+ * `original` includes a full-resolution original; `standard`, the default, offers only
+ * compressed standard and thumbnail copies. Only valid for images.
+ */
+imageQuality?: ImageSendQuality, };
+export type MediaBatchResult = {
+/**
+ * IDs of the messages sent so far, in item order.
+ */
+messageIds: Array<string>,
+/**
+ * The set the items are shown in, when the batch was sent with `asSet`. Null otherwise.
+ */
+mediaGroup: MediaBatchGroup | null,
+/**
+ * What happened to each item, in request order.
+ */
+items: Array<MediaBatchItemOutcome>, };
+export type MediaBatchGroup = {
+/**
+ * ID that every item of the set carries.
+ */
+id: string,
+/**
+ * Number of items in the set.
+ */
+count: number, };
+export type MediaBatchItemOutcome = {
+/**
+ * Position of the item in the request, from 0.
+ */
+index: number,
+/**
+ * `image` or `video`.
+ */
+kind: MediaKind,
+/**
+ * ID of the uploaded source the item sends.
+ */
+sourceId: string,
+/**
+ * ID of the item's own `send` job. Null until the item is queued.
+ */
+jobId: string | null,
+/**
+ * Where the item stands.
+ */
+state: MediaBatchItemState,
+/**
+ * WeChat's ID of the sent message once WeChat accepted it. Null until then.
+ */
+serverMessageId: string | null,
+/**
+ * ID of the sent message in the profile, once it is there. Null until then.
+ */
+messageId: string | null,
+/**
+ * Error code when the item failed, was cancelled or needs review. Null otherwise.
+ */
+reason: string | null,
+/**
+ * True when retrying the batch sends this item again.
+ */
+retryable: boolean, };
+export type MediaBatchItemState = "pending" | "sending" | "accepted" | "failed" | "cancelled" | "needs_review";
 export type MediaImagePreview = {
 /**
  * SHA-256 of the original image bytes this preview was made from.
@@ -4402,14 +4764,15 @@ id: string,
  */
 accountId: string,
 /**
- * `send`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`,
+ * `send`, `send_batch`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`,
  * `sticker_acquire` or `sticker_send`.
  */
 kind: string,
 /**
  * Where the job stands: `queued`, `running`, `available` (operation finished), `accepted`
- * (WeChat took the send), `needs_review` (the outcome is unknown, so check before sending
- * again), `cancelled`, `expired`, `unsupported` or `failed`.
+ * (WeChat took the send), `partial` (WeChat took some items of a `send_batch` but not all),
+ * `needs_review` (the outcome is unknown, so check before sending again), `cancelled`,
+ * `expired`, `unsupported` or `failed`.
  */
 state: string,
 /**
@@ -4460,7 +4823,7 @@ completedBytes: number,
 totalBytes: number | null,
 /**
  * Details of the outcome. Its fields depend on the job, and it is null until there is
- * something to report.
+ * something to report. A `send_batch` job reports a `MediaBatchResult`.
  */
 result: unknown,
 /**

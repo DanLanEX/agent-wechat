@@ -26,6 +26,7 @@ mod media;
 mod media_tickets;
 mod moments;
 mod read_state;
+mod red_packets;
 mod routing;
 #[cfg(test)]
 mod schema_listing;
@@ -33,6 +34,7 @@ mod stickers;
 #[cfg(test)]
 mod test_accounts;
 mod transfers;
+mod typing;
 use anyhow::{bail, Context, Result};
 use axum::{
     extract::{DefaultBodyLimit, Extension, Path, Query, Request, State},
@@ -987,12 +989,14 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(favorites::routes())
         .merge(actions::routes())
         .merge(transfers::routes())
+        .merge(red_packets::routes())
         .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())
         .merge(moments::routes())
         .merge(article::routes())
         .merge(contact_labels::routes())
+        .merge(typing::routes())
         .merge(call_routes())
         .with_state(app.clone());
     // Resolve aliases before route matching so scope checks and vault AAD always

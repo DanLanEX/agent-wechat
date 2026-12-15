@@ -529,6 +529,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_LANGUAGE, 400, "invalid_language"),
     (codes::INVALID_LIMIT, 400, "invalid_request"),
     (codes::INVALID_LOCATION_METADATA, 400, "invalid_request"),
+    (codes::INVALID_MEDIA_BATCH, 400, "invalid_media_batch"),
     (codes::INVALID_MEDIA_IDEMPOTENCY_KEY, 400, "invalid_request"),
     (codes::INVALID_MEDIA_RANGE, 400, "invalid_request"),
     (codes::INVALID_MEDIA_REPAIR_CURSOR, 400, "invalid_request"),
@@ -696,6 +697,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "media_server_id_missing",
     ),
+    (codes::MEDIA_SET_TOO_SMALL, 400, "media_set_too_small"),
     (codes::MEDIA_SOURCE_CHANGED, 409, "media_source_changed"),
     (codes::MEDIA_SOURCE_LIMIT, 500, "operation_failed"),
     (codes::MEDIA_SOURCE_MISSING, 500, "operation_failed"),
@@ -1063,6 +1065,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::RECALL_TARGET_UNAVAILABLE,
         409,
         "recall_target_unavailable",
+    ),
+    (
+        codes::RED_PACKET_STATUS_UNAVAILABLE,
+        502,
+        "red_packet_status_unavailable",
+    ),
+    (
+        codes::RED_PACKET_TARGET_UNAVAILABLE,
+        409,
+        "red_packet_target_unavailable",
     ),
     (codes::RUNTIME_KEY_TOO_LONG, 500, "operation_failed"),
     (

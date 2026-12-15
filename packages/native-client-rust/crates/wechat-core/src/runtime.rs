@@ -91,6 +91,7 @@ mod read_sync;
 mod saved_login;
 #[path = "session_auth.rs"]
 mod session_auth;
+use crate::blocking;
 pub(crate) use session_auth::{authentication_required, SessionFence};
 #[path = "status_control.rs"]
 mod status_control;
@@ -179,6 +180,8 @@ pub struct CoreShared {
     native_accounts: Mutex<BTreeMap<String, Option<wechat_protocol::NativeClient>>>,
     /// Mailboxes of connected native push sessions, for long-link sticker pieces.
     pub(crate) long_links: Mutex<BTreeMap<String, Arc<crate::long_link::LongLinkMailbox>>>,
+    /// In-memory per-account typing ticket caches (`typing.rs`).
+    pub(crate) typing_caches: Mutex<BTreeMap<String, crate::typing::AccountTypingCache>>,
     pub(crate) call_epochs: Mutex<BTreeMap<String, crate::calls::authority::Entry>>,
     pub(crate) upstream: Arc<dyn crate::upstream::Upstream>,
     pub ownership_generation: String,
@@ -238,6 +241,7 @@ pub struct CoreShared {
     pub(crate) upload_notices: Mutex<crate::upload_notices::UploadNoticeMemory>,
     /// Moments page hashes and session, in memory as the official client keeps the hashes.
     pub(crate) moments: Mutex<crate::moments::MomentsMemory>,
+    pub(crate) channels_sources: Mutex<crate::channels_stream::ChannelsSourceCache>,
     /// Favorites sync runs and the latest usage, in memory only.
     pub(crate) favorite_runs: Mutex<favorites::FavoritesMemory>,
     /// Wall clock (Unix seconds) for temporary operational record lifetimes,
@@ -418,11 +422,6 @@ fn saved_trust_rejected(error: &anyhow::Error) -> bool {
         || ServiceRejected::find(error)
             == Some(&ServiceRejected::new(Service::SavedDeviceLogin, -2017))
 }
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .context("account worker stopped")?
-}
 
 impl Core {
     pub fn upstream_kind(&self) -> crate::upstream::UpstreamKind {
@@ -486,6 +485,7 @@ impl Core {
                 sticker_metadata: Default::default(),
                 native_accounts: Mutex::new(BTreeMap::new()),
                 long_links: Mutex::new(BTreeMap::new()),
+                typing_caches: Mutex::new(BTreeMap::new()),
                 account_wakers: Mutex::new(BTreeMap::new()),
                 renewed_sessions: Mutex::new(BTreeMap::new()),
                 call_epochs: Mutex::new(BTreeMap::new()),
@@ -531,6 +531,7 @@ impl Core {
                 message_downloads: Mutex::new(Default::default()),
                 upload_notices: Mutex::new(Default::default()),
                 moments: Mutex::new(Default::default()),
+                channels_sources: Mutex::new(Default::default()),
                 favorite_runs: Mutex::new(Default::default()),
                 clock,
             }),
@@ -2826,7 +2827,7 @@ impl Core {
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.stop_native_accounts();
-
+        self.clear_all_video_caches();
         self.fence_all_call_authorities();
         if let Ok(cancels) = self.cancels.lock() {
             for cancel in cancels.values() {

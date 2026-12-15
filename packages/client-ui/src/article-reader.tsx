@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
 import type { MessageArticle, NativeMessage } from "@agent-wechat/shared";
 import { webAddress } from "./article-markdown.ts";
@@ -8,7 +7,10 @@ import { type ArticleProblem, ArticleReader, type ArticleSource } from "./articl
 import type { Connection } from "./connection.ts";
 import { emojiText } from "./emoji-text.ts";
 import { formatLocale, t } from "./i18n.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
+import { Dialog } from "./primitives/dialog.tsx";
+import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./article-reader.css";
 
 function problemText(problem: ArticleProblem): string {
@@ -60,8 +62,6 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
   const fallbackSource = "message" in props ? props.message.link?.sourceName : props.fallbackSource;
   const fallbackUrl = "message" in props ? props.message.link?.url : props.fallbackUrl;
 
-  const dialog = useRef<HTMLDialogElement>(null);
-  const backdropDown = useRef(false);
   const [copied, setCopied] = useState(false);
   const [reader] = useState(() => new ArticleReader(connection.session.client));
   const view = useSyncExternalStore(reader.subscribe, reader.snapshot);
@@ -79,78 +79,45 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
     reader.open(next);
     return () => reader.close();
   }, [reader, sourceKind, sourceAccountId, sourceTargetId]);
-  useEffect(() => {
-    const target = dialog.current;
-    const focused = document.activeElement;
-    if (target && !target.open) target.showModal();
-    return () => {
-      if (target?.open) target.close();
-      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
-    };
-  }, []);
   const article = view.status === "ready" ? view.article : null;
   const cardTitle = fallbackTitle?.trim() || t("articleReader.label");
   const title = article?.title.trim() || cardTitle;
   const original = webAddress(article?.url ?? fallbackUrl ?? "");
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="contact-request-dialog article-dialog"
-      aria-label={title}
-      aria-busy={view.status === "loading"}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      // A browser may close the dialog even after a prevented cancel; keep React in step.
-      onClose={close}
-      // The dialog is a portal inside the conversation's scroller: scrolling and keys here
-      // must not page or scroll the conversation behind it.
-      onWheel={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
-      onPointerDown={(event) => {
-        event.stopPropagation();
-        backdropDown.current = event.target === event.currentTarget;
-      }}
-      onClick={(event) => {
-        if (backdropDown.current && event.target === event.currentTarget) close();
-        backdropDown.current = false;
-      }}
-      onTouchStart={(event) => event.stopPropagation()}
-      onTouchMove={(event) => event.stopPropagation()}
-      onTouchEnd={(event) => event.stopPropagation()}
-    >
-      <div className="contact-request-heading article-bar">
-        <h2>{emojiText(article?.accountName?.trim() || fallbackSource?.trim() || t("articleReader.label"))}</h2>
-        {original && (
-          <>
-            <button
-              type="button"
-              className="article-copy"
-              aria-label={copied ? t("messageActions.copied") : t("articleReader.copyLink")}
-              onClick={() => {
-                void navigator.clipboard
-                  .writeText(original)
-                  .then(() => {
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1800);
-                  })
-                  .catch(() => {});
-              }}
-            >
-              {copied ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
-              <span>{copied ? t("messageActions.copied") : t("articleReader.copyLink")}</span>
-            </button>
-            <a className="article-original" href={original} target="_blank" rel="noopener noreferrer">
-              {t("articleReader.openOriginal")}
-              <ArrowUpRight aria-hidden="true" size={14} />
-            </a>
-          </>
-        )}
-        <button type="button" aria-label={t("contactsUi.close")} onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
+  return (
+    <Dialog className="article-dialog" size="xl" padded={false} label={title} busy={view.status === "loading"} onClose={close}>
+      <ModalHeader
+        className="article-bar"
+        title={emojiText(article?.accountName?.trim() || fallbackSource?.trim() || t("articleReader.label"))}
+        actions={
+          original ? (
+            <>
+              <button
+                type="button"
+                className="article-copy"
+                aria-label={copied ? t("messageActions.copied") : t("articleReader.copyLink")}
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(original)
+                    .then(() => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1800);
+                    })
+                    .catch(() => {});
+                }}
+              >
+                {copied ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
+                <span>{copied ? t("messageActions.copied") : t("articleReader.copyLink")}</span>
+              </button>
+              <a className="article-original" href={original} target="_blank" rel="noopener noreferrer">
+                {t("articleReader.openOriginal")}
+                <ArrowUpRight aria-hidden="true" size={14} />
+              </a>
+            </>
+          ) : undefined
+        }
+        onClose={close}
+        closeLabel={t("contactsUi.close")}
+      />
       {article ? (
         <ArticleContent article={article} title={title} />
       ) : view.status === "failed" ? (
@@ -166,13 +133,12 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
         </div>
       ) : (
         <div className="article-status" role="status">
-          <span className="media-spinner" />
+          <Spinner size="md" />
           <strong>{emojiText(cardTitle)}</strong>
           <p>{t("articleReader.loading")}</p>
         </div>
       )}
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }
 

@@ -1,6 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACCOUNT } from "./accounts.mjs";
+import { evaluateLightboxIssues, measureLightboxElement } from "./invariants.mjs";
 
 /** The UI build the scenes serve, which global-setup.mjs writes before they run (gitignored). */
 export const uiBundle = resolve(dirname(fileURLToPath(import.meta.url)), "../.scenes/ui");
@@ -69,3 +70,80 @@ async function seedStandardWorld(sim) {
 
 /** A row of the chat or contact list, found by the conversation's name rather than its preview text. */
 export const row = (page, name) => page.locator(".chat-row").filter({ has: page.getByText(name, { exact: true }) });
+
+/** Asserts that a 1:1 chat header keeps its actions right-aligned without overlapping the identity button, and optionally checks avatar size. */
+export async function expectDirectHeaderLayout(page, expect, expectedAvatarWidth) {
+  const layout = await page.evaluate(() => {
+    const header = document.querySelector(".chat-header");
+    const actions = header?.querySelector(".header-actions");
+    const identity = header?.querySelector(".chat-header-identity");
+    const wrapper = identity?.querySelector(".conversation-avatar");
+    const avatar = wrapper?.querySelector(".avatar");
+    if (!header || !actions || !identity || !wrapper || !avatar) return null;
+    const headerRect = header.getBoundingClientRect();
+    const actionsRect = actions.getBoundingClientRect();
+    const identityRect = identity.getBoundingClientRect();
+    const paddingRight = Number.parseFloat(getComputedStyle(header).paddingRight) || 0;
+    return {
+      rightOffset: Math.abs(headerRect.right - paddingRight - actionsRect.right),
+      actionsLeft: actionsRect.left,
+      identityRight: identityRect.right,
+      wrapperWidth: Math.round(wrapper.getBoundingClientRect().width),
+      avatarWidth: Math.round(avatar.getBoundingClientRect().width),
+    };
+  });
+  expect(layout).not.toBeNull();
+  expect(layout.rightOffset).toBeLessThanOrEqual(2);
+  expect(layout.actionsLeft).toBeGreaterThanOrEqual(layout.identityRight - 1);
+  if (expectedAvatarWidth !== undefined) {
+    expect(layout.wrapperWidth).toBe(expectedAvatarWidth);
+    expect(layout.avatarWidth).toBe(expectedAvatarWidth);
+  }
+}
+
+/**
+ * Asserts the layout invariants of a settled `MediaLightbox` at 100% zoom:
+ * - media is centered horizontally and vertically within `.photo-viewer-body`
+ * - media sits below `.photo-viewer-head`, above `.photo-thumbnails` (when shown),
+ *   and between `.photo-previous` / `.photo-next` (when arrows are visible)
+ * - for image stages, `react-zoom-pan-pinch`'s wrapper (`.photo-stage.react-transform-wrapper`)
+ *   has zero padding and border so `wrapper.clientWidth === content.offsetWidth` and
+ *   `centerOnInit` / `resetTransform` never double-shift the image.
+ */
+export async function assertLightboxCentered(lightbox, media, expect) {
+  const mediaBox = await media.boundingBox();
+  expect(mediaBox).not.toBeNull();
+  expect(mediaBox.width).toBeGreaterThan(200);
+  const metrics = await lightbox.evaluate(measureLightboxElement);
+  expect(metrics).not.toBeNull();
+  const issues = evaluateLightboxIssues({
+    ...metrics,
+    media: {
+      x: mediaBox.x,
+      y: mediaBox.y,
+      width: mediaBox.width,
+      height: mediaBox.height,
+      right: mediaBox.x + mediaBox.width,
+      bottom: mediaBox.y + mediaBox.height,
+    },
+  });
+  expect(issues, "lightbox layout invariants").toEqual([]);
+}
+
+/**
+ * Verifies that an autoplay `<video>` decoded a real frame and started playback before
+ * `capture.spec.mjs` freezes it on its initial frame for deterministic screenshots.
+ */
+export async function expectVideoStarted(video, expect) {
+  await expect(video).toBeVisible();
+  await expect(video).toHaveAttribute("src", /^(blob:|https?:\/\/|\/)/);
+  await expect
+    .poll(() =>
+      video.evaluate((element) => ({
+        ready: element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && element.videoWidth > 0 && element.videoHeight > 0,
+        started: !element.paused || element.ended || element.played.length > 0,
+        error: element.error?.code ?? null,
+      })),
+    )
+    .toEqual({ ready: true, started: true, error: null });
+}

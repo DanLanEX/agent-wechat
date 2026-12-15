@@ -67,6 +67,15 @@ pub trait PushConnection: Send {
     ) -> Result<Vec<u8>> {
         bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }
+    /// Send a one-way typing or voice-recording indicator frame on this long link.
+    fn send_typing(
+        &mut self,
+        _status: wechat_protocol::typing::TypingStatus,
+        _receiver: &str,
+        _ticket: &[u8],
+    ) -> Result<()> {
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
+    }
 }
 
 /// Simulation implements decoded operations explicitly. All remaining native
@@ -572,6 +581,30 @@ pub trait Upstream: Send + Sync {
             codes::ACCOUNT_RUNTIME_REQUIRED
         })
     }
+    /// Inspect a red packet's cover status (`receivewxhb`, CGI 1581).
+    fn receive_red_packet(
+        &self,
+        _state: &mut AccountState,
+        _red_packet: &wechat_protocol::red_packets::RedPacketRef,
+    ) -> Result<wechat_protocol::red_packets::RedPacketReceiveReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Open a red packet (`openwxhb`, CGI 1685). Sent at most once.
+    fn open_red_packet(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::red_packets::RedPacketOpenRequest,
+    ) -> Result<wechat_protocol::red_packets::RedPacketOpenReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585).
+    fn query_red_packet_detail(
+        &self,
+        _state: &mut AccountState,
+        _request: &wechat_protocol::red_packets::RedPacketDetailRequest,
+    ) -> Result<wechat_protocol::red_packets::RedPacketDetailReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn send_app_msg(
         &self,
         _state: &mut AccountState,
@@ -591,6 +624,22 @@ pub trait Upstream: Send + Sync {
         _state: &mut AccountState,
         _route: Option<wechat_protocol::media::LargeCdnRoute>,
     ) -> Result<Box<dyn media::MediaTransport>> {
+        bail!(
+            "{}",
+            if self.kind() == UpstreamKind::Simulator {
+                "unsupported_simulator_operation"
+            } else {
+                "account_runtime_required"
+            }
+        )
+    }
+    /// Fetch a CDN configuration (normal or large-file/large-video route) for
+    /// range-streaming decryption without allocating a transfer transport.
+    fn resolve_cdn_config(
+        &self,
+        _state: &mut AccountState,
+        _route: Option<wechat_protocol::media::LargeCdnRoute>,
+    ) -> Result<wechat_protocol::media::CdnConfig> {
         bail!(
             "{}",
             if self.kind() == UpstreamKind::Simulator {
@@ -657,6 +706,25 @@ pub trait Upstream: Send + Sync {
                 "account_runtime_required"
             }
         )
+    }
+    /// Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
+    fn sync_typing_tickets(
+        &self,
+        _state: &mut AccountState,
+        _synckey: u64,
+        _scene: u32,
+    ) -> Result<wechat_protocol::typing::TypingTicketSyncReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Direct typing delivery used by the local simulator without polling a long-link mailbox.
+    fn send_typing_direct(
+        &self,
+        _state: &mut AccountState,
+        _status: wechat_protocol::typing::TypingStatus,
+        _receiver: &str,
+        _ticket: &[u8],
+    ) -> Result<()> {
+        bail!(unavailable(self.kind()))
     }
     /// Tell other devices of this account that Moments notices were read
     /// (`statusnotify`, CGI 251, opcode 7).
@@ -772,25 +840,19 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
-    /// Resolve a Channels post's playback material and download its decoded video. Each
-    /// authenticated step is submitted once; `checkpoint` runs between steps and stops the
-    /// transfer when the account or asset is no longer current.
-    fn fetch_channels_video(
+    /// Resolve a Channels post's playback material, reusing and updating an
+    /// ephemeral in-memory [`wechat_protocol::ChannelsTicket`] when valid.
+    /// Returns `(media, ticket_refreshed)` where `ticket_refreshed` is `true`
+    /// only when a fresh ticket was minted during this call.
+    fn resolve_channels_media_with_ticket(
         &self,
-        _state: &mut AccountState,
-        _post: &wechat_protocol::ChannelsPost,
-        _max_bytes: usize,
-        _checkpoint: &mut dyn FnMut() -> Result<()>,
-        _progress: media::Progress<'_>,
-    ) -> Result<wechat_protocol::media::ChannelsVideo> {
-        bail!(
-            "{}",
-            if self.kind() == UpstreamKind::Simulator {
-                "unsupported_simulator_operation"
-            } else {
-                "account_runtime_required"
-            }
-        )
+        state: &mut AccountState,
+        post: &wechat_protocol::ChannelsPost,
+        _cached_ticket: &mut Option<wechat_protocol::ChannelsTicket>,
+        checkpoint: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<(wechat_protocol::ChannelsMedia, bool)> {
+        self.resolve_channels_media(state, post, checkpoint)
+            .map(|media| (media, false))
     }
     fn push_connection(&self, _state: &AccountState) -> Result<Box<dyn PushConnection>> {
         bail!(

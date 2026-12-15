@@ -9,6 +9,7 @@ import {
   resolveProgressiveImageState,
   safeCssBackdropUrl,
 } from "./media-frame-state.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import "./media-frame.css";
 
 export type MediaFrameProps = {
@@ -67,7 +68,7 @@ export function MediaFrame({
     return (
       <div ref={frameRef} className={classes} style={style} role="status" aria-label={ariaLabel || t("media.loadingMedia")}>
         <span className="media-frame-shimmer" aria-hidden="true" />
-        <span className="media-frame-spinner" aria-hidden="true" />
+        <Spinner size={compact ? "xs" : "sm"} tone={dark ? "light" : "current"} className="media-frame-spinner" />
         {overlay}
       </div>
     );
@@ -173,6 +174,7 @@ export function ProgressiveImage({
   onReady,
 }: ProgressiveImageProps) {
   const [decodedSrc, setDecodedSrc] = useState(() => (src && isImageDecoded(src) ? src : ""));
+  const [decodedPreviewSrc, setDecodedPreviewSrc] = useState(() => (previewSrc && isImageDecoded(previewSrc) ? previewSrc : ""));
   const [failedSrc, setFailedSrc] = useState("");
   const [brokenPreviewSrc, setBrokenPreviewSrc] = useState("");
   const [decodeNonce, setDecodeNonce] = useState(0);
@@ -203,10 +205,31 @@ export function ProgressiveImage({
     };
   }, [src, decodeNonce]);
 
+  useEffect(() => {
+    if (!previewSrc || previewSrc === brokenPreviewSrc) return;
+    if (isImageDecoded(previewSrc) && decodeNonce === 0) {
+      setDecodedPreviewSrc(previewSrc);
+      return;
+    }
+    let active = true;
+    void preloadImage(previewSrc).then((ok) => {
+      if (!active) return;
+      if (ok) {
+        setDecodedPreviewSrc(previewSrc);
+      } else {
+        setBrokenPreviewSrc(previewSrc);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [previewSrc, brokenPreviewSrc, decodeNonce]);
+
   const view = resolveProgressiveImageState({
     src,
     previewSrc,
     decodedSrc,
+    decodedPreviewSrc,
     failedSrc,
     brokenPreviewSrc,
     loading,
@@ -240,6 +263,7 @@ export function ProgressiveImage({
           onRetry
             ? () => {
                 setFailedSrc("");
+                setBrokenPreviewSrc("");
                 setDecodeNonce((current) => current + 1);
                 onRetry();
               }
@@ -284,6 +308,7 @@ export function ProgressiveImage({
             setDecodedSrc("");
             setFailedSrc(view.displayUrl);
           } else {
+            setDecodedPreviewSrc("");
             setBrokenPreviewSrc(view.displayUrl);
           }
         }}
@@ -291,7 +316,7 @@ export function ProgressiveImage({
       {view.showSpinner && (
         <span className="media-frame-spinner-overlay" role="status" aria-label={loadingLabel || t("media.loadingImage")}>
           <span className="media-frame-spinner-pill" aria-hidden="true">
-            <span className="media-frame-spinner" />
+            <Spinner size={compact ? "xs" : "sm"} tone="light" className="media-frame-spinner" />
           </span>
         </span>
       )}
@@ -306,6 +331,7 @@ export function ProgressiveImage({
               onClick={(event) => {
                 event.stopPropagation();
                 setFailedSrc("");
+                setBrokenPreviewSrc("");
                 setDecodeNonce((current) => current + 1);
                 onRetry();
               }}

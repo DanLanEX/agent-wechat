@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Download, Maximize2, Play, RotateCw, X } from "lucide-react";
+import { AlertCircle, Download, Maximize2, RotateCw, X } from "lucide-react";
 import type { FavoriteDataItem, MediaAsset } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { fileSize } from "../file-size.ts";
@@ -7,6 +7,9 @@ import { t } from "../i18n.ts";
 import { MediaDownloadButton } from "../media-download-button.tsx";
 import { saveMediaToDisk, suggestMediaFilename } from "../media-download.ts";
 import { MediaFrame, ProgressiveImage } from "../media-frame.tsx";
+import { canStreamVideo } from "../media-variants.ts";
+import { PlayBadge } from "../primitives/play-badge.tsx";
+import { Spinner } from "../primitives/spinner.tsx";
 import { requestVideoFullscreen, StreamingVideo } from "../streaming-video.tsx";
 import {
   classifyFavoriteMediaError,
@@ -372,7 +375,7 @@ function FavoriteVideoPosterStage({
         <div className="fav-video-poster-overlay">
           {downloading ? (
             <div className="fav-video-loading" role="status" aria-label={t("favorites.loadingVideo")}>
-              <span className="media-spinner" aria-hidden="true" />
+              <Spinner size="sm" tone="light" />
               {progress !== undefined && (
                 <>
                   <span>{t("favorites.downloadingPercent", { percent: progress })}</span>
@@ -401,16 +404,14 @@ function FavoriteVideoPosterStage({
         </div>
       ) : !posterLoading ? (
         <button type="button" className="fav-video-poster-overlay is-playable" aria-label={t("favorites.playVideo")} disabled={playDisabled} onClick={onPlay}>
-          <span className="fav-video-play-btn" aria-hidden="true">
-            <Play size={22} fill="currentColor" strokeWidth={1.5} />
-          </span>
+          <PlayBadge size="lg" className="fav-video-play-btn" />
         </button>
       ) : null}
     </div>
   );
 }
 
-/** 16:9 poster card that auto-loads cover thumbnail only, downloads video on Play, and streams inline via HTTP Range. */
+/** 16:9 poster card that auto-loads cover thumbnail only and streams video inline via HTTP Range on Play. */
 export function FavoriteVideoCard({
   connection,
   account,
@@ -432,6 +433,7 @@ export function FavoriteVideoCard({
   const originalAsset = media.original;
   const posterBlob = useFavoriteAssetBlob(connection.favoriteMedia, media.thumbnail, isFavoriteAssetCached(media.thumbnail));
   const videoReady = isFavoriteAssetCached(originalAsset);
+  const canStream = Boolean(originalAsset && canStreamVideo(originalAsset));
   const label = item.title?.trim() || originalAsset?.filename?.trim() || favoriteTypeLabel(item.type);
   const sizeBytes = media.originalView.byteLength ?? item.size;
   const downloading = media.originalView.kind === "downloading";
@@ -439,26 +441,15 @@ export function FavoriteVideoCard({
     !posterBlob.url &&
     (media.thumbnailView.kind === "loading" || media.thumbnailView.kind === "downloading" || (isFavoriteAssetCached(media.thumbnail) && posterBlob.loading));
 
-  useEffect(() => {
-    if (!wantsPlay || !originalAsset || videoReady) return;
-    if (media.originalView.kind === "pending") {
-      void media.download(originalAsset);
-    }
-  }, [wantsPlay, originalAsset, videoReady, media.originalView.kind, media.download]);
-
   function handlePlayClick() {
     setWantsPlay(true);
-    if (!originalAsset) {
-      if (media.state.error?.retryable) void media.refresh();
-      return;
-    }
-    if (!videoReady && (media.originalView.kind === "pending" || (media.originalView.kind === "failed" && media.originalView.retryable))) {
-      void media.download(originalAsset);
+    if (!originalAsset && media.state.error?.retryable) {
+      void media.refresh();
     }
   }
 
   function handleFullscreenClick() {
-    if (wantsPlay && videoReady && videoRef.current) {
+    if (wantsPlay && canStream && videoRef.current) {
       requestVideoFullscreen(videoRef.current);
       return;
     }
@@ -466,6 +457,7 @@ export function FavoriteVideoCard({
   }
 
   const terminalError: FavoriteAssetView | null =
+    !canStream &&
     !videoReady &&
     (media.originalView.kind === "expired" ||
       media.originalView.kind === "unsupported" ||
@@ -476,7 +468,7 @@ export function FavoriteVideoCard({
 
   return (
     <div className="fav-video-card">
-      {wantsPlay && videoReady && originalAsset ? (
+      {wantsPlay && canStream && originalAsset ? (
         <div className="fav-video-stage">
           <StreamingVideo
             connection={connection}
@@ -586,7 +578,7 @@ export function FavoriteFileCard({
         </span>
         <div className="fav-file-actions">
           {view.kind === "loading" ? (
-            <span className="media-spinner" role="status" aria-label={t("media.loadingMedia")} />
+            <Spinner size="sm" label={t("media.loadingMedia")} />
           ) : (
             <FavoriteDownloadControl
               connection={connection}

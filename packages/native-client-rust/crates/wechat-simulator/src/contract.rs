@@ -96,6 +96,11 @@ pub enum Request {
         patted: String,
         client_id: String,
     },
+    /// Inspect, open or query details of a synthetic ordinary red packet.
+    RedPacket {
+        session: Session,
+        request: RedPacketRpc,
+    },
     Poll {
         session: Session,
         after: u64,
@@ -157,6 +162,18 @@ pub enum Request {
         session: Session,
         request: FavoritesRpc,
     },
+    /// Sync synthetic 1:1 personal contact typing tickets (CGI 17849).
+    SyncTypingTickets {
+        session: Session,
+        synckey: u64,
+        scene: u32,
+    },
+    /// Send a synthetic typing or voice-recording status update (cmdId 636).
+    SendTyping {
+        session: Session,
+        receiver: String,
+        status: wechat_protocol::typing::TypingStatus,
+    },
 }
 impl Request {
     /// The request's `op` tag, for counting what the hub asked for.
@@ -176,6 +193,7 @@ impl Request {
             Self::SendLocation { .. } => "send_location",
             Self::SendAppMsg { .. } => "send_app_msg",
             Self::SendPat { .. } => "send_pat",
+            Self::RedPacket { .. } => "red_packet",
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
@@ -190,6 +208,8 @@ impl Request {
             Self::Room { .. } => "room",
             Self::Moments { request, .. } => request.op(),
             Self::Favorites { request, .. } => request.op(),
+            Self::SyncTypingTickets { .. } => "sync_typing_tickets",
+            Self::SendTyping { .. } => "send_typing",
         }
     }
 }
@@ -389,6 +409,14 @@ pub struct PatReply {
     pub sysmsg: String,
 }
 
+/// Red packet simulator RPCs (`receivewxhb`, `openwxhb`, `qrydetailwxhb`).
+#[derive(Serialize, Deserialize)]
+pub enum RedPacketRpc {
+    Receive(wechat_protocol::red_packets::RedPacketRef),
+    Open(wechat_protocol::red_packets::RedPacketOpenRequest),
+    Detail(wechat_protocol::red_packets::RedPacketDetailRequest),
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct PollReply {
     pub sequence: u64,
@@ -558,6 +586,35 @@ pub enum Control {
         #[serde(default)]
         sender: Option<String>,
     },
+    /// Deliver a group of photos and videos sharing one `<extcommoninfo><groupinfo>`
+    /// so the hub projects them together as one media set.
+    ReceiveMediaGroup {
+        account: String,
+        peer: String,
+        items: Vec<MediaGroupSeedItem>,
+        /// The contact sending into a group conversation, as for `Inbound`.
+        #[serde(default)]
+        sender: Option<String>,
+        /// Optional explicit group ID; defaults to a deterministic synthetic v4 UUID.
+        #[serde(default)]
+        group_id: Option<String>,
+        /// Optional `<count>` value; defaults to `items.len()`.
+        #[serde(default)]
+        count: Option<u32>,
+        #[serde(default)]
+        self_sent: bool,
+    },
+    /// Deliver an incoming recall control (`<sysmsg type="revokemsg">`) targeting `server_id`.
+    RecallMessage {
+        account: String,
+        peer: String,
+        server_id: String,
+        #[serde(default)]
+        replacement_text: Option<String>,
+        /// The contact recalling in a group conversation, as for `Inbound`.
+        #[serde(default)]
+        sender: Option<String>,
+    },
     /// Someone pats a member of a chat. It arrives as the type-10002 pat
     /// system message the service sends, with a group's `sender:` prefix.
     Pat {
@@ -648,6 +705,17 @@ pub enum Control {
         #[serde(default)]
         include_media: bool,
     },
+}
+
+/// One photo or video item for [`Control::ReceiveMediaGroup`].
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaGroupSeedItem {
+    /// `"image"` or `"video"`.
+    pub kind: String,
+    /// Optional named synthetic illustration (`sunset`, `forest`, `coffee`, `bench`, `harbor`, `editorial`, `autumn`, `live`).
+    #[serde(default)]
+    pub art: Option<String>,
 }
 
 /// Optional place metadata for [`Control::MomentPost`].

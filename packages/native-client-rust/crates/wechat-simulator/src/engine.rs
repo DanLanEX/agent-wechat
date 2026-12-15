@@ -26,6 +26,8 @@ mod media;
 mod moments;
 #[path = "pat_engine.rs"]
 mod pats;
+#[path = "red_packet_engine.rs"]
+mod red_packets;
 
 /// This database is synthetic remote state, never the hub's registry/profile.
 pub struct Engine {
@@ -89,10 +91,12 @@ impl Engine {
         CREATE TABLE IF NOT EXISTS contact_labels(account TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(account,id));
         CREATE TABLE IF NOT EXISTS contact_label_sets(account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL, PRIMARY KEY(account,username));
         CREATE TABLE IF NOT EXISTS metadata_faults(account TEXT NOT NULL, kind TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(account,kind));
+        CREATE TABLE IF NOT EXISTS typing_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, receiver TEXT NOT NULL, status TEXT NOT NULL);
         INSERT OR IGNORE INTO groups(account,room,name,members) SELECT account,room,name,members FROM group_creations;")?;
         moments::create(&db)?;
         contacts::openim::create(&db)?;
         favorites::create(&db)?;
+        red_packets::init(&db)?;
         // Member and detail versions advance when another member changes a group.
         let versioned: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('groups') WHERE name='version')",
@@ -170,16 +174,16 @@ impl Engine {
     }
     #[expect(clippy::too_many_lines)]
     pub(crate) fn request(&self, request: Request) -> Result<Value> {
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("simulator_unavailable"))?;
         *self
             .requests
             .lock()
             .map_err(|_| anyhow::anyhow!("simulator_unavailable"))?
             .entry(request.op())
             .or_default() += 1;
-        let mut db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("simulator_unavailable"))?;
         let send_kind = match &request {
             Request::SendQuote { .. } => 49,
             Request::SendContactCard { msg_type, .. } => *msg_type,
@@ -305,6 +309,16 @@ impl Engine {
             Request::Favorites { session, request } => {
                 favorites::request(&mut db, &session, request)
             }
+            Request::SyncTypingTickets {
+                session,
+                synckey,
+                scene: _,
+            } => sync_typing_tickets_rpc(&db, &session, synckey),
+            Request::SendTyping {
+                session,
+                receiver,
+                status,
+            } => send_typing_rpc(&db, &session, &receiver, status),
             Request::StartLogin {
                 account,
                 device,
@@ -334,9 +348,9 @@ impl Engine {
                     saved,
                 )?)?)
             }
-            Request::PollLogin { challenge } => {
-                Ok(serde_json::to_value(read_challenge(&db, &challenge)?)?)
-            }
+            Request::PollLogin { challenge } => Ok(serde_json::to_value(read_challenge(
+                &db, &challenge, false,
+            )?)?),
             Request::RefreshLogin { challenge } => {
                 let (account, device, computer): (String, String, String) = db.query_row(
                     "SELECT account,device,computer FROM challenges WHERE id=?1",
@@ -344,7 +358,7 @@ impl Engine {
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )?;
                 ensure!(
-                    read_challenge(&db, &challenge)?.status == LoginStatus::Expired,
+                    read_challenge(&db, &challenge, false)?.status == LoginStatus::Expired,
                     "challenge_not_expired"
                 );
                 Ok(serde_json::to_value(start_login(
@@ -356,7 +370,7 @@ impl Engine {
                 )?)?)
             }
             Request::CompleteLogin { challenge } => {
-                let current = read_challenge(&db, &challenge)?;
+                let current = read_challenge(&db, &challenge, false)?;
                 let (account, device, stored): (String, String, Option<String>) = db.query_row(
                     "SELECT account,device,authorization FROM challenges WHERE id=?1",
                     [&challenge],
@@ -593,6 +607,9 @@ impl Engine {
                 patted,
                 client_id,
             } => pats::send(&mut db, &session, &chat, &patted, &client_id),
+            Request::RedPacket { session, request } => {
+                red_packets::handle(&mut db, &session, request)
+            }
             Request::SendAppMsg {
                 session,
                 destination,
@@ -893,6 +910,42 @@ impl Engine {
                 kind,
                 sender,
             } => media::receive(&mut db, &account, &peer, &kind, sender.as_deref())?,
+            Control::ReceiveMediaGroup {
+                account,
+                peer,
+                items,
+                sender,
+                group_id,
+                count,
+                self_sent,
+            } => {
+                return media::receive_group(
+                    &mut db,
+                    media::ReceiveGroupParams {
+                        account: &account,
+                        peer: &peer,
+                        items: &items,
+                        sender: sender.as_deref(),
+                        group_id: group_id.as_deref(),
+                        count,
+                        self_sent,
+                    },
+                );
+            }
+            Control::RecallMessage {
+                account,
+                peer,
+                server_id,
+                replacement_text,
+                sender,
+            } => media::recall_message(
+                &mut db,
+                &account,
+                &peer,
+                &server_id,
+                replacement_text.as_deref(),
+                sender.as_deref(),
+            )?,
             Control::Login { account, status } => {
                 ensure!(
                     matches!(
@@ -908,7 +961,7 @@ impl Engine {
                 );
                 let id:String=db.query_row("SELECT id FROM challenges WHERE account=?1 AND authorization IS NULL AND status NOT IN ('expired','rejected','cancelled') ORDER BY rowid DESC LIMIT 1",[&account],|r|r.get(0))?;
                 ensure!(
-                    read_challenge(&db, &id)?.status != LoginStatus::Expired,
+                    read_challenge(&db, &id, false)?.status != LoginStatus::Expired,
                     "challenge_expired"
                 );
                 let next = serde_json::to_value(status)?
@@ -1147,6 +1200,57 @@ fn validate_peer(peer: &str) -> Result<()> {
     );
     Ok(())
 }
+
+fn sync_typing_tickets_rpc(db: &Connection, session: &Session, synckey: u64) -> Result<Value> {
+    check_session(db, session)?;
+    let items = if synckey == 0 {
+        ["sim_mei", "sim_daniel"]
+            .into_iter()
+            .map(|peer| {
+                let mut ticket = vec![0x5a; 129];
+                let name = peer.as_bytes();
+                ticket[..name.len()].copy_from_slice(name);
+                wechat_protocol::typing::TypingTicketItem {
+                    username: peer.to_owned(),
+                    ticket,
+                    sub_type: 0,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(serde_json::to_value(
+        wechat_protocol::typing::TypingTicketSyncReply {
+            continue_flag: 0,
+            synckey: synckey.max(1),
+            reset: false,
+            items,
+        },
+    )?)
+}
+
+fn send_typing_rpc(
+    db: &Connection,
+    session: &Session,
+    receiver: &str,
+    status: wechat_protocol::typing::TypingStatus,
+) -> Result<Value> {
+    check_session(db, session)?;
+    ensure!(
+        matches!(receiver, "sim_mei" | "sim_daniel"),
+        "unknown_synthetic_peer"
+    );
+    let status_text = serde_json::to_value(status)?
+        .as_str()
+        .unwrap_or("typing")
+        .to_owned();
+    db.execute(
+        "INSERT INTO typing_events(account, receiver, status) VALUES(?1, ?2, ?3)",
+        params![session.account, receiver, status_text],
+    )?;
+    Ok(json!({ "accepted": true }))
+}
 /// A message a group receives names its sender in a `username:\n` prefix, as WeChat
 /// delivers it; an unprefixed group message cannot be attributed and stalls the
 /// hub's projection. Direct conversations take no sender.
@@ -1327,9 +1431,9 @@ fn start_login(
     tx.execute("INSERT INTO challenges(id,account,device,computer,status,expires,saved) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![id,account,serde_json::to_string(device)?,computer,if saved {"approved"}else{"pending"},expires,saved])?;
     tx.commit()?;
-    read_challenge(db, &id)
+    read_challenge(db, &id, true)
 }
-fn read_challenge(db: &Connection, id: &str) -> Result<Challenge> {
+fn read_challenge(db: &Connection, id: &str, include_qr: bool) -> Result<Challenge> {
     let (status, expires, saved): (String, u32, bool) = db.query_row(
         "SELECT status,expires,saved FROM challenges WHERE id=?1",
         [id],
@@ -1344,7 +1448,11 @@ fn read_challenge(db: &Connection, id: &str) -> Result<Challenge> {
     }
     Ok(Challenge {
         id: id.into(),
-        qr_png: if saved { vec![] } else { qr_png(id)? },
+        qr_png: if saved || !include_qr {
+            vec![]
+        } else {
+            qr_png(id)?
+        },
         expires_at: expires,
         status,
     })

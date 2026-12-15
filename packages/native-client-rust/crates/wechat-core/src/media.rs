@@ -40,6 +40,11 @@ mod discovery;
 use discovery::discover;
 #[path = "media_download.rs"]
 mod download;
+#[path = "media_image.rs"]
+pub(crate) mod images;
+#[cfg(test)]
+use images::{decode_send_image, image_decode_error};
+pub(crate) use images::{fit_jpeg, image_variants};
 #[path = "media_identity.rs"]
 mod identity;
 #[path = "media_listing.rs"]
@@ -309,6 +314,9 @@ struct SendPlan {
     voice: Vec<VoicePart>,
     #[serde(default)]
     reuse_completed_upload: Option<CompletedUploadReuse>,
+    /// The set this image or video is shown in, when it is an item of a batch sent as a set.
+    #[serde(default)]
+    media_group: Option<wechat_protocol::media_send::MediaGroup>,
 }
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub(crate) enum ImageVariantSizing {
@@ -424,40 +432,12 @@ fn completed_upload_binding(plan: &SendPlan) -> Result<String> {
 pub(crate) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-fn validate_send_source_sizes(
-    request: &MediaSendRequest,
-    primary: u64,
-    standard: Option<u64>,
-    thumbnail: Option<u64>,
-) -> Result<()> {
-    ensure!(
-        request.kind == MediaKind::Video || request.video_quality.is_none(),
-        codes::INVALID_VIDEO_QUALITY
-    );
-    ensure!(
-        request.kind == MediaKind::Image || request.image_quality.is_none(),
-        codes::INVALID_IMAGE_QUALITY
-    );
-    ensure!(
-        request.kind == MediaKind::Image || standard.is_none(),
-        codes::UNSUPPORTED_STANDARD_VARIANT
-    );
-    ensure!(
-        matches!(request.kind, MediaKind::Image | MediaKind::Video) || thumbnail.is_none(),
-        codes::UNSUPPORTED_THUMBNAIL_VARIANT
-    );
-    ensure!(
-        primary > 0 && primary <= request.kind.max_source_bytes() as u64,
-        codes::SOURCE_SIZE_LIMIT
-    );
-    for size in [standard, thumbnail].into_iter().flatten() {
-        ensure!(
-            size > 0 && size <= MAX_ORDINARY_SOURCE_BYTES as u64,
-            codes::SOURCE_SIZE_LIMIT
-        );
-    }
-    Ok(())
-}
+#[path = "media_send_validation.rs"]
+mod send_validation;
+use send_validation::{validate_send_source_sizes, CheckedMediaSend};
+#[path = "media_batch.rs"]
+mod batch;
+
 fn file_upload_quality(bytes: usize) -> MediaQuality {
     if bytes > wechat_protocol::media::MAX_CDN_TRANSFER_BYTES {
         MediaQuality::LargeFile
@@ -801,6 +781,9 @@ impl Core {
         Ok(public_job(account, &row))
     }
     pub(crate) fn retry_media_job(self: &Arc<Self>, account: &str, id: &str) -> Result<MediaJob> {
+        if self.store.media_job(account, id)?.kind == SEND_BATCH_KIND {
+            return self.retry_media_batch(account, id);
+        }
         let row = self.store.retry_media_job(account, id)?;
         self.spawn_media_worker(account, id);
         Ok(public_job(account, &row))
@@ -912,7 +895,7 @@ impl Core {
         }
         Ok(n)
     }
-    fn spawn_media_worker(self: &Arc<Self>, account: &str, id: &str) {
+    pub(crate) fn spawn_media_worker(self: &Arc<Self>, account: &str, id: &str) {
         let core = self.clone();
         let account = account.to_string();
         let id = id.to_string();
@@ -1288,66 +1271,28 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         key: &str,
-        mut request: MediaSendRequest,
+        request: MediaSendRequest,
+    ) -> Result<MediaJob> {
+        self.send_media_in_group(account, key, request, None)
+    }
+    /// Queue one send. An item of a batch sent as a set carries its `media_group`.
+    fn send_media_in_group(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        request: MediaSendRequest,
+        media_group: Option<wechat_protocol::media_send::MediaGroup>,
     ) -> Result<MediaJob> {
         ensure!(
             request.kind == MediaKind::Video || request.video_quality.is_none(),
             codes::INVALID_VIDEO_QUALITY
         );
-        if request.kind == MediaKind::Video {
-            request.video_quality = Some(request.video_quality.unwrap_or_default());
-        }
-        self.account_state(account)?;
-        if self.store.send_by_key(account, key).is_ok() {
-            bail!(codes::IDEMPOTENCY_CONFLICT);
-        }
-        ensure!(
-            !key.is_empty() && key.len() <= 200 && !key.chars().any(char::is_control),
-            codes::INVALID_MEDIA_IDEMPOTENCY_KEY
-        );
-        ensure!(
-            request.play_seconds.is_none_or(|n| n > 0 && n <= 3600),
-            codes::INVALID_VIDEO_DURATION
-        );
-        ensure!(
-            request.kind == MediaKind::Image || request.standard_source_id.is_none(),
-            codes::UNSUPPORTED_STANDARD_VARIANT
-        );
-        ensure!(
-            matches!(request.kind, MediaKind::Image | MediaKind::Video)
-                || request.thumbnail_source_id.is_none(),
-            codes::UNSUPPORTED_THUMBNAIL_VARIANT
-        );
-        validate_destination(&request.thread_id)?;
-        ensure!(
-            request.kind != MediaKind::Sticker,
-            codes::STICKER_SEND_UNSUPPORTED
-        );
-        // Only the metadata row is read here; the bytes are checked when the
-        // job runs, before any network request.
-        let source = self
-            .store
-            .media_source_metadata(account, &request.source_id)?;
-        let extra_source = |id: &Option<String>| -> Result<Option<OwnedMediaSource>> {
-            id.as_ref()
-                .map(|id| self.store.media_source_metadata(account, id))
-                .transpose()
-        };
-        let standard = extra_source(&request.standard_source_id)?;
-        let thumbnail = extra_source(&request.thumbnail_source_id)?;
-        validate_send_source_sizes(
-            &request,
-            source.byte_length,
-            standard.as_ref().map(|source| source.byte_length),
-            thumbnail.as_ref().map(|source| source.byte_length),
-        )?;
-        let hash = media_request_hash(
-            &request,
-            &source.sha256,
-            standard.as_ref().map(|source| source.sha256.as_str()),
-            thumbnail.as_ref().map(|source| source.sha256.as_str()),
-            (request.kind == MediaKind::File).then_some(source.name.as_str()),
-        )?;
+        self.admit_send_key(account, key)?;
+        let CheckedMediaSend {
+            request,
+            primary_bytes,
+            hash,
+        } = self.check_media_send(account, request)?;
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let mut plan = SendPlan {
             request: request.clone(),
@@ -1365,8 +1310,9 @@ impl Core {
             original_video_material: None,
             voice: vec![],
             reuse_completed_upload: None,
+            media_group,
         };
-        initialize_file_upload_ids(&mut plan, source.byte_length as usize)?;
+        initialize_file_upload_ids(&mut plan, primary_bytes as usize)?;
         let payload = self.vault.seal(
             account,
             &format!("media-job:{id}"),
@@ -1500,6 +1446,9 @@ impl Core {
     }
     async fn run_media_worker(self: Arc<Self>, account: &str, id: &str) -> Result<()> {
         let kind = self.store.media_job(account, id)?.kind;
+        if kind == SEND_BATCH_KIND {
+            return self.run_media_batch(account, id).await;
+        }
         let incoming = kind == "download";
         let _preparation_permit = if matches!(kind.as_str(), "sticker_prepare" | "sticker_acquire")
         {
@@ -2785,8 +2734,9 @@ impl Core {
             // Decrypted to a private file: a file or original video is written
             // to the profile and the encrypted cache from it in steps.
             let (source, source_file) = self.source_file(account, &plan.request.source_id)?;
+            let group = send_projection::projected_media_group(plan.media_group)?;
             let (kind, content, summary) =
-                send_projection::accepted_message_content(&own, &plan, &source)?;
+                send_projection::accepted_message_content(&own, &plan, &source, group.as_ref())?;
             let target = self.project_accepted_media(
                 account,
                 &plan.request.thread_id,
@@ -2886,178 +2836,6 @@ impl Core {
 }
 pub(crate) fn hex_string(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-pub(crate) fn image_variants(
-    bytes: &[u8],
-    standard: Option<Vec<u8>>,
-    thumbnail: Option<Vec<u8>>,
-    sizing: ImageVariantSizing,
-    quality: ImageSendQuality,
-) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-    let decoded = decode_send_image(bytes)?;
-    let (original, original_image) = match quality {
-        ImageSendQuality::Original => {
-            let original = original_image_variant(bytes, &decoded)?;
-            // The previews come from the decoded source, which a large photo has
-            // already reduced, and are drawn upright because the unchanged
-            // original keeps its EXIF orientation.
-            let mut upright = decoded;
-            upright.apply_orientation(source_orientation(bytes));
-            (original, upright)
-        }
-        ImageSendQuality::Standard => {
-            let original = if bytes.len() <= 65520
-                && image::guess_format(bytes)? == image::ImageFormat::Jpeg
-                && wechat_protocol::media::inspect_image(bytes).is_ok()
-            {
-                bytes.to_vec()
-            } else {
-                fit_jpeg(&decoded, 1280, 65520, sizing)?
-            };
-            let original_image = image::load_from_memory(&original)?;
-            (original, original_image)
-        }
-    };
-    let supplied_jpeg = |raw: Vec<u8>| -> Result<Vec<u8>> {
-        ensure!(
-            raw.len() <= 65520 && image::guess_format(&raw)? == image::ImageFormat::Jpeg,
-            codes::UNSUPPORTED_IMAGE_VARIANT
-        );
-        wechat_protocol::media::inspect_image(&raw)?;
-        Ok(raw)
-    };
-    let standard = match standard {
-        Some(s) => supplied_jpeg(s)?,
-        None => fit_jpeg(&original_image, 640, 65520, sizing)?,
-    };
-    let standard_image = image::load_from_memory(&standard)?;
-    let thumbnail = match thumbnail {
-        Some(s) => supplied_jpeg(s)?,
-        None => fit_jpeg(&standard_image, 160, 65520, sizing)?,
-    };
-    Ok((original, standard, thumbnail))
-}
-
-/// The original copy of an `original` image send. A JPEG source is sent
-/// unchanged, whatever its resolution. Another format has no JPEG to keep, so
-/// it is converted once at its full resolution.
-fn original_image_variant(bytes: &[u8], decoded: &image::DynamicImage) -> Result<Vec<u8>> {
-    if image::guess_format(bytes)? == image::ImageFormat::Jpeg {
-        return Ok(bytes.to_vec());
-    }
-    let pixels = decoded.to_rgb8();
-    for quality in [95, 90, 85, 75] {
-        let mut out = vec![];
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
-            .encode_image(&pixels)?;
-        if out.len() <= wechat_protocol::media::MAX_NATIVE_UPLOAD_BYTES {
-            return Ok(out);
-        }
-    }
-    bail!(codes::UNSUPPORTED_IMAGE_SIZE)
-}
-/// EXIF orientation of the source, or upright when it records none.
-fn source_orientation(bytes: &[u8]) -> image::metadata::Orientation {
-    use image::ImageDecoder;
-    image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()
-        .and_then(|reader| reader.into_decoder().ok())
-        .and_then(|mut decoder| decoder.orientation().ok())
-        .unwrap_or(image::metadata::Orientation::NoTransforms)
-}
-fn image_decode_error(error: image::ImageError) -> anyhow::Error {
-    anyhow::anyhow!(match error {
-        image::ImageError::Limits(_) => "image_decode_limit",
-        image::ImageError::Unsupported(_) => "unsupported_media",
-        _ => "image_decode_failed",
-    })
-}
-
-fn decode_send_image(bytes: &[u8]) -> Result<image::DynamicImage> {
-    ensure!(
-        !bytes.is_empty() && bytes.len() <= MAX_ORDINARY_SOURCE_BYTES,
-        codes::SOURCE_SIZE_LIMIT
-    );
-    let format = image::guess_format(bytes).map_err(image_decode_error)?;
-    let (width, height) = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
-        .into_dimensions()
-        .map_err(image_decode_error)?;
-    let pixels = u64::from(width) * u64::from(height);
-    ensure!(
-        width > 0 && height > 0 && width <= 8192 && height <= 8192,
-        codes::IMAGE_DECODE_LIMIT
-    );
-    if format == image::ImageFormat::Jpeg && pixels > 16_777_216 {
-        // Bound source/coefficient work separately from the reduced pixel buffer.
-        // JPEG IDCT scaling avoids allocating a full 50 MP RGB image just to
-        // resize it to the existing 1280-pixel send representation.
-        ensure!(pixels <= 64_000_000, codes::IMAGE_DECODE_LIMIT);
-        return decode_large_send_jpeg(bytes);
-    }
-    ensure!(pixels <= 16_777_216, codes::IMAGE_DECODE_LIMIT);
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    reader.decode().map_err(image_decode_error)
-}
-
-fn decode_large_send_jpeg(bytes: &[u8]) -> Result<image::DynamicImage> {
-    use jpeg_decoder::PixelFormat;
-
-    let failure = |_| anyhow::anyhow!(codes::IMAGE_DECODE_FAILED);
-    let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
-    decoder.set_max_decoding_buffer_size(128 * 1024 * 1024);
-    decoder.read_info().map_err(failure)?;
-    let info = decoder.info().context(codes::IMAGE_DECODE_FAILED)?;
-    ensure!(
-        matches!(info.pixel_format, PixelFormat::L8 | PixelFormat::RGB24),
-        codes::UNSUPPORTED_MEDIA
-    );
-    let (width, height) = decoder.scale(1280, 1280).map_err(failure)?;
-    let (width, height) = (u32::from(width), u32::from(height));
-    ensure!(
-        u64::from(width) * u64::from(height) <= 16_777_216,
-        codes::IMAGE_DECODE_LIMIT
-    );
-    let pixels = decoder.decode().map_err(failure)?;
-    match info.pixel_format {
-        PixelFormat::L8 => {
-            image::GrayImage::from_raw(width, height, pixels).map(image::DynamicImage::ImageLuma8)
-        }
-        PixelFormat::RGB24 => {
-            image::RgbImage::from_raw(width, height, pixels).map(image::DynamicImage::ImageRgb8)
-        }
-        _ => unreachable!(),
-    }
-    .context(codes::IMAGE_DECODE_FAILED)
-}
-pub(crate) fn fit_jpeg(
-    image: &image::DynamicImage,
-    max_edge: u32,
-    max_bytes: usize,
-    sizing: ImageVariantSizing,
-) -> Result<Vec<u8>> {
-    let input_edge = match sizing {
-        ImageVariantSizing::Legacy => u32::MAX,
-        ImageVariantSizing::DownscaleOnly => image.width().max(image.height()),
-    };
-    for edge in [max_edge, max_edge / 2, max_edge / 4, max_edge / 8] {
-        let edge = edge.max(1).min(input_edge);
-        let resized = image.thumbnail(edge, edge).to_rgb8();
-        for quality in [85, 70, 55, 40] {
-            let mut bytes = vec![];
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, quality)
-                .encode_image(&resized)?;
-            if bytes.len() <= max_bytes {
-                return Ok(bytes);
-            }
-        }
-    }
-    bail!(codes::UNSUPPORTED_IMAGE_SIZE)
 }
 fn run_ffmpeg(
     input: &[u8],
@@ -4334,6 +4112,7 @@ mod tests {
             original_video_material: None,
             voice: vec![],
             reuse_completed_upload: None,
+            media_group: None,
         }
     }
     pub(super) fn plan_job(core: &Core, id: &str, plan: &SendPlan) {
@@ -5694,7 +5473,7 @@ mod tests {
         )
         .unwrap();
         let marker = source.windows(2).position(|b| b == [0xff, 0xc0]).unwrap();
-        for (width, height) in [(8192u16, 8192u16), (8193, 100)] {
+        for (width, height) in [(8192u16, 8192u16), (32_769, 100)] {
             let mut oversized = source.clone();
             oversized[marker + 5..marker + 7].copy_from_slice(&height.to_be_bytes());
             oversized[marker + 7..marker + 9].copy_from_slice(&width.to_be_bytes());

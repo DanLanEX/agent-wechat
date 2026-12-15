@@ -1,5 +1,71 @@
 # @agent-wechat/cli
 
+## 4.8.0
+
+### Minor Changes
+
+- [#1270](https://github.com/thisnick/agent-wechat/pull/1270) [`4cb89da`](https://github.com/thisnick/agent-wechat/commit/4cb89da91c848cd7c4b4128bb38fc6a3ccb8d4ca) Thanks [@thisnick](https://github.com/thisnick)! - Send 2 to 99 images and videos in one go, one after another in order, and optionally have WeChat show them together as one set. `wx messages send` takes repeated `--image` and `--video` flags and `--as-set`; the HTTP API takes a `media_batch` send (`client.sendMediaBatch` in the TypeScript SDK), returns one `send_batch` job, keeps sending past a failed item and ends `partial`, and its retry sends again only the items that can be retried. `wechat-protocol` adds `MediaGroup`, `send_image_with_group` and `send_video_with_group`. Thanks to @muzi-xiaoren for the original image grouping work (#1258).
+
+- [#1268](https://github.com/thisnick/agent-wechat/pull/1268) [`18ea069`](https://github.com/thisnick/agent-wechat/commit/18ea06968f7962eee5f06a2674f437c0c7d695bd) Thanks [@thisnick](https://github.com/thisnick)! - Keep photos and videos that were sent together as one group together, as the official client stores and lists them:
+
+  - **Profile**: a group member that arrives by sync (received, or sent from the phone) takes the group's time and the sort sequence after the previous member's, is marked in `packed_info_data` and recorded in `MessageGroupTimeInfo`, and keeps its group and `<media_expire_at>` when it is recalled. A member someone else sent is marked "not opened yet", so after a handoff the official client shows the group's size in bold until someone opens it there. A message that arrives in a second a group started in moves to the next second. Rows stored before this version are not changed.
+  - **Message pages**: one chat's messages are listed in sort-sequence order, and a page that ends inside a group runs on to the group's end (at most 100 more messages).
+  - **HTTP API & SDK**: messages carry `mediaGroup` with the group's `id`, `count` and `type`.
+  - **CLI**: `wx messages list` shows a grouped photo or video as `[Photo, group of 3]`.
+  - **`wechat-profile`**: adds `MediaGroup` (with `MediaGroup::with_media_expire_at`), `Message::media_group`, `apply_media_group_placement`, `apply_message_session_projection_with_unread_time`, `GroupPlacement`, `ProfileReader::media_group_extent`, `MEDIA_GROUP_TIME_SECONDS` and `MAX_MEDIA_GROUP_TAIL`.
+
+- [#1272](https://github.com/thisnick/agent-wechat/pull/1272) [`cfbadc3`](https://github.com/thisnick/agent-wechat/commit/cfbadc316a9294a1fb19856a9e365b28e0e04026) Thanks [@thisnick](https://github.com/thisnick)! - Add outbound WeChat typing and voice-recording indicators across `wechat-protocol`, the daemon HTTP API (`PUT /v1/accounts/{a}/threads/{id}/typing`), the TypeScript SDK (`setThreadTyping`), `wx chats typing`, the desktop composer, and the OpenClaw channel plugin (matching OpenClaw's WhatsApp typing lifecycle).
+
+### Patch Changes
+
+- [#1269](https://github.com/thisnick/agent-wechat/pull/1269) [`860c900`](https://github.com/thisnick/agent-wechat/commit/860c9004da8bb0c66bc324a144dabd0c1b6163a0) Thanks [@thisnick](https://github.com/thisnick)! - Accept incoming mobile- and desktop-initiated group voice and video call invitations (`voipmt`) on `/calls/socket` (`conference.invitations`) and `/calls/current`: tolerate optional group sender prefixes, auxiliary XML siblings (`multitalk_mode`, `banner`, `tipsbar`), whitespace-wrapped base64, voice `room_type = 2`, optional outer protobuf mirror fields (`f8`, `f4`, `f5`, `f2`), proto3 omitted `member_id = 0`, and unknown protobuf fields across all three layers; route conference invites and cancellations by `voipmt` / `voip-mt` identity rather than solely `@chatroom` `FromUserName`; broadcast empty invitations when pending group invitations expire; tag `voipmt`/`ilinkvoip` skipped controls; and count dropped live call notifications in memory.
+
+- [#1273](https://github.com/thisnick/agent-wechat/pull/1273) [`62f036d`](https://github.com/thisnick/agent-wechat/commit/62f036dfea0b61a8a2f5dbc2b60292807cd49086) Thanks [@thisnick](https://github.com/thisnick)! - Client UI: display grouped photo and video sets (`mediaGroup`) as borderless adaptive collages in chat, and add a "Send as a set" option to the attachment tray when staging 3 or more photos and videos. Recalled set members keep their recall notice visible alongside remaining items, clicking any tile opens the existing flat conversation carousel at that item, Show message jumps back to and highlights the collage, partial batch sends show failed tile overlays with Retry unsent, and same-second message ordering now uses numeric `serverId`s so set tiles stay in order. Also wires `SendPlan.media_group` into outgoing profile projection in `wechat-core` so sent media sets store `<extcommoninfo><groupinfo>` and expose `mediaGroup` immediately. Thanks to @muzi-xiaoren for the original image grouping work (#1258).
+
+## 4.7.2
+
+## 4.7.1
+
+## 4.7.0
+
+### Minor Changes
+
+- [#1241](https://github.com/thisnick/agent-wechat/pull/1241) [`3fc13c0`](https://github.com/thisnick/agent-wechat/commit/3fc13c03240f1b695b7160ae58b481bcd3b2d2b5) Thanks [@thisnick](https://github.com/thisnick)! - Add ordinary WeChat Red Packet inspection and opening across protocol, daemon HTTP API, CLI (`wx`), and desktop/web UI, following the official Linux 4.1.13.26 client (`receivewxhb`, `openwxhb`, and `qrydetailwxhb`, with status persisted to `redEnvelopeTable` in `general.db`):
+
+  - **Protocol & profile**: Add `wechat_protocol::red_packets` (`receive_red_packet`, `open_red_packet`, `query_red_packet_detail`) and `wechat_profile::apply_red_packet_action_update`.
+  - **HTTP API & SDK**: Add `GET /v1/accounts/{a}/messages/{id}/red-packet` (`read` scope) and `POST /v1/accounts/{a}/messages/{id}/red-packet/open` (`admin` scope), plus `redPacket()` and `openRedPacket()` on `NativeWeChatClient`.
+  - **CLI**: Add `wx messages red-packet show` and `wx messages red-packet open`.
+  - **Desktop & web UI**: Make ordinary Red Packet message bubbles interactive with a cover and receipt-details modal (including Open action, refusal/uncertain notices, claim records, and pagination), backed by stateful simulator fixtures.
+
+  Verified live against WeChat Pay servers on Linux for direct one-to-one red packets (`receivewxhb`, `openwxhb`, `qrydetailwxhb`, repeat-open settlement, and `redEnvelopeTable` writeback); group lucky-draw and refusal paths are covered by unit and simulator tests.
+
+## 4.6.2
+
+## 4.6.1
+
+### Patch Changes
+
+- [#1232](https://github.com/thisnick/agent-wechat/pull/1232) [`f42b509`](https://github.com/thisnick/agent-wechat/commit/f42b50935479230b86249eb442c43d653be89196) Thanks [@thisnick](https://github.com/thisnick)! - Improve macOS desktop video streaming playback smoothness, audio/video sync, and cold-start latency across chat, Moments, and Favorites:
+
+  - Replace the desktop custom `wxmedia://` scheme handler with an authenticated loopback HTTP/1.1 streaming proxy (`http://127.0.0.1:<port>/<token>/...`), keeping macOS `WKWebView`/`AVFoundation` on its native streaming HTTP pipeline without 4 MiB slice buffering or custom-scheme atom-walk storms, and cancelling upstream transfers immediately on seek or close.
+  - Deduplicate concurrent cold video probes (singleflight) and cache ephemeral `ChannelsTicket` values in memory across sequential Channels resolutions, clearing them on logout or account stop.
+  - Pipeline AES-128-ECB CDN (`/download`, `/downloadbig`, `/downloadstorage`, `/downloadstoragev4`) and Mars `cmd = 10005` Moments range reads across up to 4 concurrent slices, and stream direct-HTTPS Moments video ranges via `send_streaming_async`.
+
+## 4.6.0
+
+### Patch Changes
+
+- [#1229](https://github.com/thisnick/agent-wechat/pull/1229) [`d5abd2a`](https://github.com/thisnick/agent-wechat/commit/d5abd2aa73fb9009abdce36ed7406091102becdd) Thanks [@thisnick](https://github.com/thisnick)! - Allow sending and preparing Favorites note thumbnails for tall scrolling screenshots up to 32,768 pixels per edge (raised from 8,192), matching the inbound image inspection cap while keeping existing total-pixel (64 million for JPEG, 16,777,216 for other formats) and 128 MiB decode allocation bounds intact.
+
+- [#1227](https://github.com/thisnick/agent-wechat/pull/1227) [`1c7665e`](https://github.com/thisnick/agent-wechat/commit/1c7665e5db96228b85f3e282b532b9e58091095f) Thanks [@AllocatorXy](https://github.com/AllocatorXy)! - Allow inspecting and profile-validating tall JPEG and PNG scrolling screenshots up to 32,768 pixels per edge while keeping existing download pixel limits (64 million pixels for JPEG, 16,777,216 for PNG) and 64 MiB decode allocation bounds unchanged (oversize `.dat` files above the transfer byte caps retain the bounded 128 MiB fallback decode). Profile read-back now uses the same validation limits and EOI/IEND trailer checks as downloads. Previously, still JPEGs taller than 8,192 pixels and PNGs taller than 4,096 pixels failed download validation with `image_decode_limit` (or `image_decode_failed` for PNGs), and profile writeback/readback capped JPEG/PNG at 20,000 pixels per edge with a 128 MiB full decode. Thanks @AllocatorXy!
+
+- [#1225](https://github.com/thisnick/agent-wechat/pull/1225) [`bc4e6bd`](https://github.com/thisnick/agent-wechat/commit/bc4e6bd994aeb6ff1c51147ef967a375d0091fc6) Thanks [@thisnick](https://github.com/thisnick)! - Stream both Channels and regular (non-Channels) videos on demand over HTTP Range across Chat messages, Moments, and Favorites, with consistent `HEAD`/`GET` metadata and `206 Partial Content` responses for macOS `WKWebView` and range-capable players.
+
+  - `wechat-protocol` adds pure-Rust async byte-range readers: block-aligned AES-128-ECB + PKCS#7 range probing and streaming for chat (`/download`, `/downloadbig`), Favorites (`/downloadstorage`, `/downloadstoragev4`), and WeCom (`tp_media`) videos (`media::CdnRangeProbe`, `media::RangeUnsupported`, `media::CdnClient::{probe_media_range_async, stream_media_range_async, probe_favorite_range_async, stream_favorite_range_async}`, `media::{probe_tp_media_range_async, stream_tp_media_range_async}`), plus prefix-cached ISAAC-64 range probing and streaming for regular Moments videos (`moments::SnsVideoRangeProbe`, `moments::{probe_sns_video_range_cdn, stream_sns_video_range_cdn, probe_sns_video_range_https, stream_sns_video_range_https}`). Download endpoints (`/download*`) now also surface non-zero packed CDN `retcode` values carried inside HTTP 400 replies (such as `-5103017` expiry), leaving upload endpoints unchanged.
+  - Unify Channels and regular video range planning across `/v1/accounts/{a}/media/{id}/content`, `/v1/accounts/{a}/moments/{id}/media/{index}/content`, and `/v1/accounts/{a}/favorites/{id}/channels/content` so `HEAD` and `GET` always report the same authoritative length, `Content-Type`, and `ETag`, every satisfiable `Range` request (including open-ended `bytes=0-` and non-faststart EOF `moov` seeks) returns `206 Partial Content`, and non-zero reads inside encrypted 128 KiB prefixes are served from the bounded in-memory decrypted prefix cache.
+  - Keep verified cached files served directly from disk, never write unverified partial bytes to official profile paths or the sidecar store during streaming, clear ephemeral probe/prefix caches on logout/stop/disconnect/shutdown, and fall back to a complete verified download when a carrier rejects out-of-order ranges. **Storage behavior note:** unlike earlier releases that downloaded and persisted an uncached video before playback, streaming playback does not write watched videos to `cache/Sns/` or the official/sidecar media cache unless the user explicitly saves them (Download button / `wx` CLI) or a carrier falls back to a full download; unsaved videos re-stream from the CDN on replay and stop playing once the CDN link expires.
+  - Update the client UI so Chat regular videos, Chat Channels cards, and Favorites videos stream immediately through `StreamingVideo` without waiting for a full transfer job, while explicit Download actions continue to save complete files cleanly.
+
 ## 4.5.0
 
 ### Minor Changes

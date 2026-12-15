@@ -30,11 +30,13 @@ import { contactDetailsScenes } from "./contact-details-scenes.mjs";
 import { contactScenes } from "./contact-scenes.mjs";
 import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
+import { redPacketScenes } from "./red-packet-scenes.mjs";
 import { groupExtrasScenes } from "./group-extras-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
+import { mediaGroupScenes } from "./media-group-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
-import { FIXED_TIME, row, standardWorld, viewports } from "./shared.mjs";
+import { FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
 
@@ -106,6 +108,28 @@ async function sendComposerFile(page, expect, name) {
   await page.locator("button.send-btn").click();
   await expect(page.locator("[data-media-state]")).toHaveCount(before + 1);
 }
+async function expectScrolledToLatest(page, expect) {
+  await expect(page.locator(".messages .media-frame.is-loading, .messages .media-frame-spinner")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const imgs = [...document.querySelectorAll(".messages img")];
+        return imgs.every((img) => img.complete && img.naturalWidth > 0);
+      }),
+    )
+    .toBe(true);
+  await expect(page.locator(".jump-to-latest")).toHaveAttribute("data-active", "false");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const el = document.querySelector(".messages");
+        if (!el) return Number.POSITIVE_INFINITY;
+        return el.scrollHeight - el.scrollTop - el.clientHeight;
+      }),
+    )
+    .toBeLessThanOrEqual(8);
+}
+
 async function sendComposerText(page, expect, text) {
   await page.getByRole("textbox", { name: "Message" }).fill(text);
   await page.locator("button.send-btn").click();
@@ -377,6 +401,8 @@ export const scenes = [
       await expect(page.getByText("I booked the place near the station")).toBeVisible();
       await expect(page.getByText("Yes, noon works. Where should we meet?")).toBeVisible();
       await expect(page.locator("img.media-preview")).toHaveCount(1);
+      await expectScrolledToLatest(page, expect);
+      await expectDirectHeaderLayout(page, expect, page.viewportSize().width <= 720 ? 36 : undefined);
     },
   },
   ...["composer-attachments", "composer-attachments-original"].map((name) => ({
@@ -399,7 +425,7 @@ export const scenes = [
       const tray = page.getByRole("region", { name: "Staged attachments" });
       await expect(tray.getByText("2 attachments")).toBeVisible();
       await expect(tray.getByRole("img", { name: "Staged image" })).toBeVisible();
-      // Settling waits for images, not videos: wait for the first frame to show.
+      // Wait for the staged video's first frame before checking the Original toggle.
       await expect.poll(() => tray.locator("video").evaluate((video) => video.readyState)).toBeGreaterThanOrEqual(2);
       const original = tray.getByRole("checkbox", { name: "Original media quality" });
       await expect(original).not.toBeChecked();
@@ -429,6 +455,7 @@ export const scenes = [
       await sendComposerFile(page, expect, "afternoon-walk.jpg");
       await expect(page.locator(".message.own").getByRole("button", { name: "Cancel" })).toHaveCount(3);
       await expect(page.getByRole("progressbar", { name: "Sending" }).last()).toHaveAttribute("aria-valuenow", "65");
+      await expectScrolledToLatest(page, expect);
     },
   },
   {
@@ -449,6 +476,7 @@ export const scenes = [
       await sendComposerFile(page, expect, "afternoon-walk.jpg");
       await expect(page.getByText("Check the conversation before sending again")).toHaveCount(2);
       await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(1);
+      await expectScrolledToLatest(page, expect);
     },
   },
   {
@@ -587,6 +615,13 @@ export const scenes = [
       const viewer = page.getByRole("dialog", { name: "Media viewer" });
       await expect(viewer).toBeVisible();
       await expect(viewer.locator("img").first()).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const viewer = page.getByRole("dialog", { name: "Media viewer" });
+      const img = viewer.locator(".photo-viewer-body img.media-preview");
+      await expect(img).toBeVisible();
+      await expect.poll(() => img.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+      await assertLightboxCentered(viewer, img, expect);
     },
   },
   {
@@ -755,16 +790,55 @@ export const scenes = [
   {
     name: "settings",
     route: "settings",
-    description: "Settings for the app, the hub and the signed-in account.",
+    description: "Settings dialog on the General tab with display, call preferences and support links.",
     viewports: ["desktop", "narrow"],
     setup: standardWorld,
     target: () => ({ account: ACCOUNT.id }),
     ready: async ({ page, expect }) => {
       await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+      await expect(page.getByRole("switch", { name: "Camera preview before video calls" })).toBeVisible();
+    },
+    // The hub address carries the scenes server's port in the rail context.
+    mask: (page) => [page.getByText(/^http:\/\/127\.0\.0\.1:\d+$/)],
+  },
+  {
+    name: "settings-accounts",
+    route: "settings",
+    description: "Settings dialog on the Accounts tab with multiple hub accounts and scoped settings.",
+    viewports: ["desktop", "narrow"],
+    setup: async (sim) => {
+      const world = await standardWorld(sim);
+      await sim.addAccount(SPARE);
+      return world;
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("tab", { name: /^Accounts/ }).click();
+      await expect(page.getByText(SPARE.alias)).toBeVisible();
       await expect(page.getByText("Automatic downloads")).toBeVisible();
     },
-    // The hub address carries the scenes server's port, and the cache totals depend on what was opened.
+    // The hub address carries the scenes server's port, and cache totals depend on what was opened.
     mask: (page) => [page.getByText(/^http:\/\/127\.0\.0\.1:\d+$/), page.locator(".cache-usage")],
+  },
+  {
+    name: "settings-hubs",
+    route: "settings",
+    description: "Settings dialog on the Hubs tab showing the active hub connection and switch controls.",
+    viewports: ["desktop", "narrow"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("tab", { name: /^Hubs/ }).click();
+      await expect(page.getByRole("button", { name: "Switch hub" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Connect hub" })).toBeVisible();
+    },
+    mask: (page) => [page.getByText(/^http:\/\/127\.0\.0\.1:\d+$/)],
   },
   {
     name: "hub-picker",
@@ -820,7 +894,7 @@ export const scenes = [
     actions: async ({ page, expect }) => {
       await page.getByRole("button", { name: "Desktop settings" }).click();
       await expect(page.getByRole("heading", { name: "Desktop settings" })).toBeVisible();
-      await expect(page.getByRole("checkbox", { name: "Keep this device’s hub running" })).toBeVisible();
+      await expect(page.getByRole("switch", { name: "Keep this device’s hub running" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Stop leftover hub" })).toBeVisible();
     },
   },
@@ -1331,4 +1405,6 @@ export const scenes = [
   ...patScenes,
   ...contactDetailsScenes,
   ...favoritesScenes,
+  ...redPacketScenes,
+  ...mediaGroupScenes,
 ];

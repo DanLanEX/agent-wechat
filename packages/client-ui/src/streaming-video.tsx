@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Ref 
 import { t } from "./i18n.ts";
 import { MediaFrame } from "./media-frame.tsx";
 import { resolveStreamingVideoState } from "./media-frame-state.ts";
+import { Spinner } from "./primitives/spinner.tsx";
 import {
   DEFAULT_TICKET_RENEW_LEAD_MS,
   computeTicketRenewalDelayMs,
@@ -56,7 +57,6 @@ export type StreamingVideoProps = {
   formatError?: (error: unknown) => string;
   isRetryable?: (error: unknown) => boolean;
   isDesktop?: boolean;
-  isWindows?: boolean;
   /** Lead time before `expiresAt` to proactively renew idle media tickets (defaults to 2 minutes). */
   ticketRenewLeadMs?: number;
   /** Minimum interval between automatic ticketed playback error recoveries (defaults to 60 seconds). */
@@ -70,7 +70,7 @@ function aspectRatioStyle(aspectRatio?: number): CSSProperties | undefined {
 
 /**
  * Shared HTTP `Range` streaming `<video>` player for Chat, Favorites, Moments, and Channels videos.
- * Never buffers full videos in JS RAM on hubs that support media tickets or Tauri `wxmedia`.
+ * Never buffers full videos in JS RAM on hubs that support media tickets or the desktop loopback HTTP proxy.
  * Proactively renews idle web media tickets before `expiresAt` and auto-recovers once on a
  * ticketed playback error while restoring `currentTime`, playback rate, and play/pause state.
  */
@@ -94,7 +94,6 @@ export function StreamingVideo({
   formatError,
   isRetryable,
   isDesktop,
-  isWindows,
   ticketRenewLeadMs = DEFAULT_TICKET_RENEW_LEAD_MS,
   autoRecoveryCooldownMs = DEFAULT_AUTO_RECOVERY_COOLDOWN_MS,
 }: StreamingVideoProps) {
@@ -103,7 +102,6 @@ export function StreamingVideo({
     formatError,
     isRetryable,
     isDesktop,
-    isWindows,
   });
   const rawTargetKey = targetCacheKey(target);
   const targetKey = rawTargetKey && accountId ? `${accountId}:${rawTargetKey}` : "";
@@ -226,7 +224,7 @@ export function StreamingVideo({
         {poster ? <img className="streaming-video-poster" src={poster} alt="" /> : <MediaFrame loading dark ariaLabel={t("media.loadingVideo")} />}
         <span className="media-frame-spinner-overlay" aria-hidden="true">
           <span className="media-frame-spinner-pill">
-            <span className="media-frame-spinner" />
+            <Spinner size="sm" tone="light" className="media-frame-spinner" />
           </span>
         </span>
       </div>
@@ -321,7 +319,7 @@ export function StreamingVideo({
       {view.showSpinner && (
         <span className="media-frame-spinner-overlay" role="status" aria-label={t("media.loadingVideo")}>
           <span className="media-frame-spinner-pill" aria-hidden="true">
-            <span className="media-frame-spinner" />
+            <Spinner size="sm" tone="light" className="media-frame-spinner" />
           </span>
         </span>
       )}

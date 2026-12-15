@@ -99,6 +99,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),
     ("invalid_language", StatusCode::BAD_REQUEST),
+    ("invalid_media_batch", StatusCode::BAD_REQUEST),
     ("invalid_moment_cover_url", StatusCode::BAD_REQUEST),
     ("invalid_moment_post", StatusCode::BAD_REQUEST),
     ("invalid_moments_request", StatusCode::BAD_REQUEST),
@@ -110,6 +111,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
     ("media_expired", StatusCode::GONE),
+    ("media_set_too_small", StatusCode::BAD_REQUEST),
     ("message_not_found", StatusCode::NOT_FOUND),
     ("moment_comment_not_deletable", StatusCode::CONFLICT),
     ("moment_comment_not_found", StatusCode::NOT_FOUND),
@@ -244,6 +246,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // account received.
     ("transfer_status_unavailable", StatusCode::BAD_GATEWAY),
     ("transfer_target_unavailable", StatusCode::CONFLICT),
+    // Inspecting or opening a red packet: WeChat not answering the cover or
+    // detail query, or a message that isn't an eligible ordinary red packet.
+    ("red_packet_status_unavailable", StatusCode::BAD_GATEWAY),
+    ("red_packet_target_unavailable", StatusCode::CONFLICT),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata
